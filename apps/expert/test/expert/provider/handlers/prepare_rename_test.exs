@@ -23,7 +23,7 @@ defmodule Expert.Provider.Handlers.PrepareRenameTest do
       id: 1,
       params: %Structures.PrepareRenameParams{
         text_document: %Structures.TextDocumentIdentifier{uri: uri},
-        position: %Structures.Position{line: 1, character: 7}
+        position: Document.Position.new(document, 2, 8)
       }
     }
 
@@ -35,7 +35,7 @@ defmodule Expert.Provider.Handlers.PrepareRenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :prepare_rename, fn ^project, _, _ ->
+    patch(EngineApi, :prepare_rename, fn ^project, _, _, _ ->
       {:error, {:unsupported_rename, {MyApp.Server, :init, 1}, :impl}}
     end)
 
@@ -56,7 +56,7 @@ defmodule Expert.Provider.Handlers.PrepareRenameTest do
         %Document.Position{line: 3, character: 8}
       )
 
-    patch(EngineApi, :prepare_rename, fn ^project, _, _ ->
+    patch(EngineApi, :prepare_rename, fn ^project, _, _, _ ->
       {:error, {:stale_reference, "/tmp/a.ex", range}}
     end)
 
@@ -70,7 +70,7 @@ defmodule Expert.Provider.Handlers.PrepareRenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :prepare_rename, fn ^project, _, _ -> {:ok, nil} end)
+    patch(EngineApi, :prepare_rename, fn ^project, _, _, _ -> {:ok, nil} end)
 
     assert {:ok, nil} = PrepareRename.handle(request, context)
   end
@@ -86,7 +86,7 @@ defmodule Expert.Provider.Handlers.PrepareRenameTest do
         %Document.Position{line: 2, character: 10}
       )
 
-    patch(EngineApi, :prepare_rename, fn ^project, _, _ -> {:ok, "run", range} end)
+    patch(EngineApi, :prepare_rename, fn ^project, _, _, _ -> {:ok, "run", range} end)
 
     assert {:ok, %{placeholder: "run", range: %Structures.Range{}}} =
              PrepareRename.handle(request, context)
@@ -97,7 +97,7 @@ defmodule Expert.Provider.Handlers.PrepareRenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :prepare_rename, fn ^project, _, _ -> {:error, :index_not_ready} end)
+    patch(EngineApi, :prepare_rename, fn ^project, _, _, _ -> {:error, :index_not_ready} end)
 
     assert {:error, :request_failed, message} = PrepareRename.handle(request, context)
     assert message == "Cannot rename yet: the project is still being indexed."
@@ -108,7 +108,7 @@ defmodule Expert.Provider.Handlers.PrepareRenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :prepare_rename, fn ^project, _, _ ->
+    patch(EngineApi, :prepare_rename, fn ^project, _, _, _ ->
       {:error, {:search_failed, :timeout}}
     end)
 
@@ -128,7 +128,7 @@ defmodule Expert.Provider.Handlers.PrepareRenameTest do
         Document.Position.new(context.document, 2, 10)
       )
 
-    patch(EngineApi, :prepare_rename, fn ^project, _, _ -> {:ok, "run", range} end)
+    patch(EngineApi, :prepare_rename, fn ^project, _, _, _ -> {:ok, "run", range} end)
 
     assert {:ok,
             %{

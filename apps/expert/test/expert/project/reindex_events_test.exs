@@ -27,7 +27,7 @@ defmodule Expert.Project.ReindexEventsTest do
       {:ok, exact_entries(store, subject)}
     end)
 
-    patch(Search.Indexer, :document, fn ^project, document, _imported_calls ->
+    patch(Search.Indexer, :document, fn ^project, document, _compiler_traces ->
       analysis = Forge.Ast.analyze(document)
 
       with {:ok, entries} <- Search.Indexer.Quoted.index_with_cleanup(analysis) do
@@ -94,9 +94,9 @@ defmodule Expert.Project.ReindexEventsTest do
     {uri, source}
   end
 
-  defp compiled(uri, imported_calls \\ []) do
+  defp compiled(uri, compiler_traces \\ []) do
     {:ok, document} = Document.Store.fetch(uri)
-    file_compiled(uri: uri, document: document, imported_calls: imported_calls)
+    file_compiled(uri: uri, document: document, compiler_traces: compiler_traces)
   end
 
   defp format_subject(subject) when is_atom(subject), do: Forge.Formats.module(subject)
@@ -169,11 +169,11 @@ defmodule Expert.Project.ReindexEventsTest do
       assert {:ok, []} = exact(store, "Newer")
     end
 
-    test "indexes the document with the imported calls traced from it", %{project: project} do
+    test "indexes the document with what the compiler traced from it", %{project: project} do
       test_pid = self()
 
-      patch(Search.Indexer, :document, fn ^project, document, imported_calls ->
-        send(test_pid, {:indexed, document, imported_calls})
+      patch(Search.Indexer, :document, fn ^project, document, compiler_traces ->
+        send(test_pid, {:indexed, document, compiler_traces})
         {:ok, document.path, []}
       end)
 
@@ -184,12 +184,41 @@ defmodule Expert.Project.ReindexEventsTest do
         ]
         |> set_document!()
 
-      imported_calls = [{Traced, [{1, 1, "Elixir.Kernel", "defmodule", 2}]}]
-      file_compiled(document: document) = message = compiled(uri, imported_calls)
+      compiler_traces = [
+        {Traced,
+         %{
+           imported_calls: [{1, 1, "Elixir.Kernel", "defmodule", 2}],
+           alias_expansions: [{1, 1, "Elixir.Users", "Elixir.Traced.Users"}]
+         }}
+      ]
+
+      file_compiled(document: document) = message = compiled(uri, compiler_traces)
 
       send(Reindex.name(project), message)
 
-      assert_receive {:indexed, ^document, ^imported_calls}
+      assert_receive {:indexed, ^document, ^compiler_traces}
+    end
+
+    test "keeps the entries of a document that doesn't parse", %{project: project} do
+      test_pid = self()
+
+      patch(Search.Indexer, :document, fn ^project, _document, _compiler_traces ->
+        send(test_pid, :indexed)
+        :unparsable
+      end)
+
+      patch(Search.Store, :update, fn ^project, _path, _entries ->
+        send(test_pid, :updated)
+        :ok
+      end)
+
+      {uri, _source} = set_document!("defmodule Broken do")
+      send(Reindex.name(project), compiled(uri))
+
+      assert_receive :indexed
+      # answered once the flush is over
+      refute Reindex.running?(project)
+      refute_received :updated
     end
   end
 

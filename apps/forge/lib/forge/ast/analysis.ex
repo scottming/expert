@@ -6,6 +6,7 @@ defmodule Forge.Ast.Analysis do
   """
 
   alias Forge.Ast.Analysis.Alias
+  alias Forge.Ast.Analysis.ExpansionEnv
   alias Forge.Ast.Analysis.Import
   alias Forge.Ast.Analysis.Require
   alias Forge.Ast.Analysis.Scope
@@ -42,8 +43,8 @@ defmodule Forge.Ast.Analysis do
   end
 
   def new({:ok, ast, comments}, %Document{} = document, opts) do
-    use_imports = expand_use_imports(ast, document, opts)
-    scopes = traverse(ast, document, use_imports)
+    use_expansions = expand_uses(ast, document, opts)
+    scopes = traverse(ast, document, use_expansions)
     comments_by_line = Map.new(comments, fn comment -> {comment.line, comment} end)
 
     %__MODULE__{
@@ -221,13 +222,13 @@ defmodule Forge.Ast.Analysis do
     end)
   end
 
-  defp traverse(quoted, %Document{} = document, use_imports) do
+  defp traverse(quoted, %Document{} = document, use_expansions) do
     quoted = preprocess(quoted)
 
     {_, state} =
       Macro.traverse(
         quoted,
-        State.new(document, use_imports),
+        State.new(document, use_expansions),
         fn quoted, state ->
           case analyze_node(quoted, state) do
             {new_quoted, new_state} ->
@@ -266,15 +267,15 @@ defmodule Forge.Ast.Analysis do
     Macro.prewalk(quoted, &with_scope_id/1)
   end
 
-  defp expand_use_imports(ast, document, opts) do
+  defp expand_uses(ast, document, opts) do
     if Keyword.get(opts, :expand_uses, false) do
-      do_expand_use_imports(ast, document.path)
+      do_expand_uses(ast, document.path)
     else
       %{}
     end
   end
 
-  defp do_expand_use_imports(ast, path) do
+  defp do_expand_uses(ast, path) do
     case instrument_uses(ast) do
       {_instrumented, 0} ->
         %{}
@@ -282,25 +283,26 @@ defmodule Forge.Ast.Analysis do
       {instrumented, _count} ->
         instrumented
         |> expand_cursor_envs(path)
-        |> imports_from_cursor_envs()
+        |> expansions_from_cursor_envs()
     end
   end
 
-  defp imports_from_cursor_envs({:ok, cursor_envs}) do
+  defp expansions_from_cursor_envs({:ok, cursor_envs}) do
     Map.new(cursor_envs, fn {id, cursor_env} ->
-      {id, imported_mfas(cursor_env)}
+      {id, %{imports: imported_mfas(cursor_env), aliases: cursor_env.aliases}}
     end)
   end
 
-  defp imports_from_cursor_envs({:error, _reason}), do: %{}
+  defp expansions_from_cursor_envs({:error, _reason}), do: %{}
 
   defp expand_cursor_envs(ast, path) do
+    ast = ExpansionEnv.split_directives(ast)
     {:ok, supervisor} = Task.Supervisor.start_link()
 
     try do
       task =
         Task.Supervisor.async_nolink(supervisor, fn ->
-          Spitfire.Env.expand_with_cursor_envs(ast, path, Future.Macro.Env)
+          Spitfire.Env.expand_with_cursor_envs(ast, path, ExpansionEnv)
         end)
 
       case Task.yield(task, @use_expansion_timeout) do
@@ -587,8 +589,12 @@ defmodule Forge.Ast.Analysis do
          {:use, meta, [{:__aliases__, _, module} | opts]} = use,
          state
        ) do
-    imported_mfas = Map.get(state.use_imports, use_id(meta))
-    State.push_use(state, Use.new(state.document, use, module, opts, imported_mfas))
+    expansion = Map.get(state.use_expansions, use_id(meta), %{imports: nil, aliases: []})
+    use_struct = Use.new(state.document, use, module, opts, expansion.imports)
+
+    state
+    |> State.push_use(use_struct)
+    |> State.push_used_aliases(use_struct, expansion.aliases)
   end
 
   # stab clauses: ->

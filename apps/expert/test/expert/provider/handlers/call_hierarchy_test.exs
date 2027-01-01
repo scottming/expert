@@ -958,7 +958,11 @@ defmodule Expert.Provider.Handlers.CallHierarchyTest do
 
       # the compile of the edited document traced its bare call
       traced = [
-        {CallHierarchyTest.Checkout, [{4, 25, "Elixir.CallHierarchyTest.Helpers", "charge", 1}]}
+        {CallHierarchyTest.Checkout,
+         %{
+           imported_calls: [{4, 25, "Elixir.CallHierarchyTest.Helpers", "charge", 1}],
+           alias_expansions: []
+         }}
       ]
 
       assert {:ok, _path, checkout_entries} =

@@ -63,12 +63,13 @@ defmodule Expert.Search.Indexer.Extractors.Module do
 
   # defimpl MyProtocol, for: MyStruct do ...
   def extract(
-        {:defimpl, _, [{:__aliases__, _, module_name}, [for_block], _impl_body]} = defimpl_ast,
+        {:defimpl, _, [{:__aliases__, alias_meta, module_name}, [for_block], _impl_body]} =
+          defimpl_ast,
         %Reducer{} = reducer
       ) do
     %Block{} = block = Reducer.current_block(reducer)
 
-    with {:ok, protocol_module} <- resolve_alias(reducer, module_name),
+    with {:ok, protocol_module} <- resolve_alias(reducer, module_name, alias_meta),
          {:ok, for_target} <- resolve_for_block(reducer, for_block),
          {:ok, detail_range} <- defimpl_range(reducer, defimpl_ast) do
       implemented_module = Module.concat(protocol_module, for_target)
@@ -100,7 +101,7 @@ defmodule Expert.Search.Indexer.Extractors.Module do
   # This matches an elixir module reference
   def extract({:__aliases__, metadata, maybe_module}, %Reducer{} = reducer)
       when is_list(maybe_module) do
-    with {:ok, module} <- module(reducer, maybe_module),
+    with {:ok, module} <- module(reducer, maybe_module, metadata),
          {:ok, entry} <- reference(reducer, module, maybe_module, metadata) do
       {:ok, entry, nil}
     else
@@ -136,7 +137,7 @@ defmodule Expert.Search.Indexer.Extractors.Module do
   # This matches an erlang module, which is just an atom
   def extract({:__block__, metadata, [atom_literal]}, %Reducer{} = reducer)
       when is_atom(atom_literal) do
-    with {:ok, module} <- module(reducer, atom_literal),
+    with {:ok, module} <- module(reducer, atom_literal, metadata),
          {:ok, range} <- module_range(reducer, module, metadata) do
       %Block{} = current_block = Reducer.current_block(reducer)
 
@@ -168,7 +169,7 @@ defmodule Expert.Search.Indexer.Extractors.Module do
          ]},
         %Reducer{} = reducer
       ) do
-    with {:ok, module} <- module(reducer, maybe_module),
+    with {:ok, module} <- module(reducer, maybe_module, start_metadata),
          {:ok, range} <- module_range(reducer, maybe_module, start_metadata) do
       %Block{} = current_block = Reducer.current_block(reducer)
 
@@ -244,22 +245,23 @@ defmodule Expert.Search.Indexer.Extractors.Module do
 
   defp resolve_for_block(
          %Reducer{} = reducer,
-         {{:__block__, _, [:for]}, {:__aliases__, _, for_target}}
+         {{:__block__, _, [:for]}, {:__aliases__, alias_meta, for_target}}
        ) do
-    resolve_alias(reducer, for_target)
+    resolve_alias(reducer, for_target, alias_meta)
   end
 
   defp resolve_for_block(_, _), do: :error
 
-  defp resolve_alias(%Reducer{} = reducer, unresolved_alias) do
+  # the compiler doesn't expand the name of a module definition, so it has no metadata here
+  defp resolve_alias(%Reducer{} = reducer, unresolved_alias, alias_meta \\ []) do
     position = Reducer.position(reducer)
 
-    Analyzer.expand_alias(unresolved_alias, reducer.analysis, position)
+    Reducer.expand_alias(reducer, unresolved_alias, alias_meta, position)
   end
 
-  defp module(%Reducer{} = reducer, maybe_module) when is_list(maybe_module) do
+  defp module(%Reducer{} = reducer, maybe_module, metadata) when is_list(maybe_module) do
     with true <- Enum.all?(maybe_module, &module_part?/1),
-         {:ok, resolved} <- resolve_alias(reducer, maybe_module) do
+         {:ok, resolved} <- resolve_alias(reducer, maybe_module, metadata) do
       {:ok, resolved}
     else
       _ ->
@@ -273,13 +275,14 @@ defmodule Expert.Search.Indexer.Extractors.Module do
     end
   end
 
-  defp module(%Reducer{} = reducer, maybe_erlang_module) when is_atom(maybe_erlang_module) do
+  defp module(%Reducer{} = reducer, maybe_erlang_module, _metadata)
+       when is_atom(maybe_erlang_module) do
     if Reducer.available_module?(reducer, maybe_erlang_module),
       do: {:ok, maybe_erlang_module},
       else: :error
   end
 
-  defp module(_, _), do: :error
+  defp module(_, _, _), do: :error
 
   @protocol_module_attribute_names [:protocol, :for]
 

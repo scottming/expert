@@ -7,6 +7,7 @@ defmodule Expert.Provider.Handlers.Rename do
   """
   @behaviour Expert.Provider.Handler
 
+  alias Expert.CodeIntelligence.References
   alias Expert.Configuration
   alias Expert.Document.Context
   alias Expert.EngineApi
@@ -37,7 +38,9 @@ defmodule Expert.Provider.Handlers.Rename do
   end
 
   defp rename(project, analysis, position, new_name) do
-    case EngineApi.rename(project, analysis, position, new_name) do
+    compiled_call = References.compiled_call(project, analysis, position)
+
+    case EngineApi.rename(project, analysis, position, new_name, compiled_call) do
       {:ok, []} ->
         {:ok, nil}
 

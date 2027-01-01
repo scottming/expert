@@ -74,9 +74,11 @@ defmodule Engine do
 
   defdelegate runtime_versions, to: Forge.VM.Versions, as: :current
 
-  defdelegate prepare_rename(analysis, position), to: Engine.CodeMod.Rename, as: :prepare
+  defdelegate prepare_rename(analysis, position, compiled_call),
+    to: Engine.CodeMod.Rename,
+    as: :prepare
 
-  defdelegate rename(analysis, position, new_name), to: Engine.CodeMod.Rename
+  defdelegate rename(analysis, position, new_name, compiled_call), to: Engine.CodeMod.Rename
 
   defdelegate entity_definition(entity, document), to: CodeIntelligence.Definition
 

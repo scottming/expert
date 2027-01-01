@@ -8,6 +8,7 @@ defmodule Expert.CodeIntelligence.References do
   alias Expert.Search.Indexer.Analyzer
   alias Expert.Search.Indexer.Manifest
   alias Expert.Search.Indexer.ManifestStore
+  alias Expert.Search.Indexer.Source.Reducer
   alias Expert.Search.Store
   alias Expert.Search.Subject
   alias Forge.Ast
@@ -75,6 +76,32 @@ defmodule Expert.CodeIntelligence.References do
     else
       _ -> :error
     end
+  end
+
+  @doc """
+  Returns the function that a remote call through an alias was compiled to, as the
+  last build traced it.
+
+  The Engine resolves the call statically, which misses the aliases that macros inject.
+  A build of another text could name another module, so there is no answer unless the
+  document still has the text the build compiled.
+  """
+  @spec compiled_call(Project.t(), Analysis.t(), Position.t()) :: mfa() | nil
+  def compiled_call(%Project{} = project, %Analysis{} = analysis, %Position{} = position) do
+    with {:ok, %{context: {:dot, {:alias, _}, _}}} <- Ast.surround_context(analysis, position),
+         true <- built_from_document?(project, analysis),
+         %Entry{type: {kind, _}, subject: subject} when kind in [:function, :macro] <-
+           entry_at(project, analysis, position, :reference) do
+      Forge.Code.parse_mfa(subject)
+    else
+      _ -> nil
+    end
+  end
+
+  defp built_from_document?(project, %Analysis{} = analysis) do
+    traces = Reducer.built_traces(analysis, project)
+
+    traces != %{} and Reducer.current_traces?(traces, analysis.document)
   end
 
   defp engine_references(project, analysis, position, include_definitions?) do

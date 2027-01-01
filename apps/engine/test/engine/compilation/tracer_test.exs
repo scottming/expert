@@ -47,7 +47,7 @@ defmodule Engine.Compilation.TracerTest do
   test "returns a document compile's imported calls with their positions" do
     env = %{__ENV__ | file: "fixture.ex", module: Fixture, lexical_tracker: self()}
 
-    assert {:ok, [{Fixture, imported_calls}]} =
+    assert {:ok, [{Fixture, %{imported_calls: imported_calls, alias_expansions: []}}]} =
              Tracer.document_compile(fn ->
                assert :ok =
                         Tracer.trace(
@@ -77,6 +77,80 @@ defmodule Engine.Compilation.TracerTest do
            ]
   end
 
+  test "returns a document compile's alias expansions apart from its imported calls" do
+    env = %{__ENV__ | file: "fixture.ex", module: Fixture, lexical_tracker: self()}
+    expansion = {:alias_expansion, [line: 3, column: 5], Elixir.Map, Enum}
+
+    assert {:ok, [{Fixture, %{imported_calls: [], alias_expansions: expansions}}]} =
+             Tracer.document_compile(fn ->
+               # the compiler can expand one token more than once
+               assert :ok = Tracer.trace(expansion, env)
+               assert :ok = Tracer.trace(expansion, env)
+
+               # generated code has no column
+               assert :ok = Tracer.trace({:alias_expansion, [line: 4], Elixir.Map, Enum}, env)
+
+               assert :ok = Tracer.trace({:on_module, <<>>, "fixture.ex"}, env)
+               :ok
+             end)
+
+    assert expansions == [{3, 5, "Elixir.Map", "Elixir.Enum"}]
+  end
+
+  @tag :tmp_dir
+  test "writes the alias expansions of a build with the hash of the compiled source",
+       %{tmp_dir: tmp_dir} do
+    File.write!(Path.join(tmp_dir, "mix.exs"), """
+    defmodule TracerTest.AliasProject do
+      use Mix.Project
+      def project, do: [app: :tracer_alias, version: "0.1.0"]
+    end
+    """)
+
+    source = """
+    defmodule TracerTest.Alias.Users do
+      def get(id), do: id
+    end
+
+    defmodule TracerTest.Alias.Web do
+      defmacro __using__(_), do: quote(do: alias(TracerTest.Alias.Users))
+    end
+
+    defmodule TracerTest.Alias.User do
+      use TracerTest.Alias.Web
+
+      def run(id), do: Users.get(id)
+    end
+    """
+
+    path = Path.join(tmp_dir, "aliased.ex")
+    File.write!(path, source)
+
+    compiler_options = Code.compiler_options()
+    on_exit(fn -> Code.compiler_options(compiler_options) end)
+    Code.compiler_options(tracers: [Tracer], parser_options: [columns: true])
+
+    compile_path =
+      Mix.Project.in_project(
+        :tracer_alias,
+        tmp_dir,
+        [build_path: Path.join(tmp_dir, "_build")],
+        fn _ ->
+          File.mkdir_p!(Mix.Project.compile_path())
+          Code.compile_file(path)
+          Mix.Project.compile_path()
+        end
+      )
+
+    normalized = Forge.Path.normalize(path)
+    hash = :erlang.md5(source)
+
+    assert %{^normalized => %{alias_expansions: expansions, source_hash: ^hash}} =
+             info(compile_path, "Elixir.TracerTest.Alias.User")
+
+    assert {12, 20, "Elixir.Users", "Elixir.TracerTest.Alias.Users"} in expansions
+  end
+
   test "drops the imported calls of a module the file never defined" do
     env = %{__ENV__ | file: "fixture.ex", module: Fixture, lexical_tracker: self()}
 
@@ -92,7 +166,7 @@ defmodule Engine.Compilation.TracerTest do
                :error
              end)
 
-    assert {:ok, [{Fixture, []}]} =
+    assert {:ok, [{Fixture, %{imported_calls: [], alias_expansions: []}}]} =
              Tracer.document_compile(fn ->
                assert :ok = Tracer.trace({:on_module, <<>>, "fixture.ex"}, env)
                assert :ok = Tracer.trace(:stop, %{env | module: nil})
@@ -127,7 +201,7 @@ defmodule Engine.Compilation.TracerTest do
 
     traced = Forge.Path.normalize(Path.join(tmp_dir, "traced.ex"))
 
-    assert %{^traced => %{calls: calls, environments: []}} =
+    assert %{^traced => %{calls: calls, alias_expansions: _, environments: []}} =
              info(compile_path, "Elixir.TracerTest.Build.User")
 
     assert {14, 5, "Elixir.TracerTest.Build.Helpers", "helper", 1} in calls
@@ -281,7 +355,9 @@ defmodule Engine.Compilation.TracerTest do
         Code.compile_string(user_source(TracerTest.Document), "traced.ex")
       end)
 
-    assert {TracerTest.Document.User, calls} = List.keyfind(modules, TracerTest.Document.User, 0)
+    assert {TracerTest.Document.User, %{imported_calls: calls}} =
+             List.keyfind(modules, TracerTest.Document.User, 0)
+
     assert {14, 5, "Elixir.TracerTest.Document.Helpers", "helper", 1} in calls
     assert {15, 5, "Elixir.TracerTest.Document.Helpers", "helper_macro", 1} in calls
   end

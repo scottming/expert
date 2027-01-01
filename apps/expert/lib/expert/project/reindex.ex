@@ -42,9 +42,9 @@ defmodule Expert.Project.Reindex do
       %__MODULE__{state | index_task: nil}
     end
 
-    def reindex_document(%__MODULE__{} = state, %Document{} = document, imported_calls) do
+    def reindex_document(%__MODULE__{} = state, %Document{} = document, compiler_traces) do
       pending_documents =
-        Map.put(state.pending_documents, document.uri, {document, imported_calls})
+        Map.put(state.pending_documents, document.uri, {document, compiler_traces})
 
       if state.debounce_timer do
         {timer, _timer_ref} = state.debounce_timer
@@ -82,8 +82,11 @@ defmodule Expert.Project.Reindex do
     end
 
     defp pending_entries(%__MODULE__{} = state) do
-      for {_uri, {document, imported_calls}} <- state.pending_documents do
-        {:ok, path, entries} = Search.Indexer.document(state.project, document, imported_calls)
+      # the last entries of a document that doesn't parse are kept
+      for {_uri, {document, compiler_traces}} <- state.pending_documents,
+          {:ok, path, entries} <- [
+            Search.Indexer.document(state.project, document, compiler_traces)
+          ] do
         {path, entries}
       end
     end
@@ -149,10 +152,10 @@ defmodule Expert.Project.Reindex do
 
   @impl GenServer
   def handle_info(
-        file_compiled(document: %Document{} = document, imported_calls: imported_calls),
+        file_compiled(document: %Document{} = document, compiler_traces: compiler_traces),
         %State{} = state
       ) do
-    {:noreply, State.reindex_document(state, document, imported_calls)}
+    {:noreply, State.reindex_document(state, document, compiler_traces)}
   end
 
   def handle_info(filesystem_event(uri: uri, event_type: :deleted), %State{} = state) do

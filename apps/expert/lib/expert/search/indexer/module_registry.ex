@@ -22,6 +22,11 @@ defmodule Expert.Search.Indexer.ModuleRegistry do
   @type position :: {pos_integer(), pos_integer()}
   @type imported_call :: {String.t(), String.t(), arity()}
   @type imported_calls :: %{position() => imported_call()}
+  @type compiler_trace :: %{
+          required(:imported_calls) => imported_calls(),
+          required(:alias_expansions) => [Forge.EngineApi.Messages.alias_expansion()],
+          optional(:source_hash) => binary() | nil
+        }
 
   def start_link(%Project{} = project) do
     GenServer.start_link(__MODULE__, project, name: name(project))
@@ -127,17 +132,27 @@ defmodule Expert.Search.Indexer.ModuleRegistry do
   end
 
   # the compiler's trace next to the beam holds, per file the module compiled code from,
-  # its imported calls and the environments of the functions defined from it
-  @spec imported_calls(Project.t(), module(), Path.t()) :: imported_calls() | nil
-  def imported_calls(%Project{} = project, module, path) when is_atom(module) do
+  # its imported calls, its alias expansions and the environments of the functions
+  # defined from it
+  @spec compiler_trace(Project.t(), module(), Path.t()) :: compiler_trace() | nil
+  def compiler_trace(%Project{} = project, module, path) when is_atom(module) do
     with beam_path when is_binary(beam_path) <- beam_path(project, module),
-         %{calls: calls} <- Map.get(info(beam_path), Forge.Path.normalize(path)) do
-      Map.new(calls, fn {line, column, imported_module, name, arity} ->
-        {{line, column}, {imported_module, name, arity}}
-      end)
+         %{calls: calls} = entry <- Map.get(info(beam_path), Forge.Path.normalize(path)) do
+      %{
+        imported_calls: by_position(calls),
+        alias_expansions: Map.get(entry, :alias_expansions, []),
+        source_hash: Map.get(entry, :source_hash)
+      }
     else
       _ -> nil
     end
+  end
+
+  @spec by_position([Forge.EngineApi.Messages.imported_call()]) :: imported_calls()
+  def by_position(imported_calls) do
+    Map.new(imported_calls, fn {line, column, imported_module, name, arity} ->
+      {{line, column}, {imported_module, name, arity}}
+    end)
   end
 
   @spec environments(Path.t()) :: [{Path.t(), map()}]

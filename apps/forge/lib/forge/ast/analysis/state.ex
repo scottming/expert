@@ -9,10 +9,10 @@ defmodule Forge.Ast.Analysis.State do
   alias Forge.Document.Position
   alias Forge.Document.Range
 
-  defstruct [:document, scopes: [], use_imports: %{}, visited: %{}]
+  defstruct [:document, scopes: [], use_expansions: %{}, visited: %{}]
 
-  def new(%Document{} = document, use_imports \\ %{}) do
-    state = %__MODULE__{document: document, use_imports: use_imports}
+  def new(%Document{} = document, use_expansions \\ %{}) do
+    state = %__MODULE__{document: document, use_expansions: use_expansions}
 
     scope =
       document
@@ -105,6 +105,28 @@ defmodule Forge.Ast.Analysis.State do
       else
         scope
       end
+    end)
+  end
+
+  @doc """
+  Adds the aliases in effect after a `use`, as the compiler's environment names them.
+
+  An alias declared after the `use` still wins. They are implicit, since the document
+  has no code for them to edit.
+  """
+  def push_used_aliases(%__MODULE__{} = state, %Use{} = use, env_aliases) do
+    update_current_scope(state, fn %Scope{} = scope ->
+      known = Scope.alias_map(scope)
+
+      added =
+        for {as, module} <- env_aliases,
+            {:elixir, [short]} <- [Forge.Ast.Module.safe_split(as, as: :atoms)],
+            {:elixir, segments} <- [Forge.Ast.Module.safe_split(module, as: :atoms)],
+            not match?(%{[^short] => %Alias{module: ^segments}}, known) do
+          %Alias{module: segments, as: [short], range: use.range, explicit?: false}
+        end
+
+      %Scope{scope | aliases: added ++ scope.aliases}
     end)
   end
 

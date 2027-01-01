@@ -218,12 +218,23 @@ defmodule Expert.EngineApi do
   defp runtime_call(node, module, function, arguments) when is_atom(node),
     do: :erpc.call(node, module, function, arguments)
 
-  def prepare_rename(%Project{} = project, %Analysis{} = analysis, %Position{} = position) do
-    call(project, Engine, :prepare_rename, [analysis, position])
+  def prepare_rename(
+        %Project{} = project,
+        %Analysis{} = analysis,
+        %Position{} = position,
+        compiled_call
+      ) do
+    call(project, Engine, :prepare_rename, [analysis, position, compiled_call])
   end
 
-  def rename(%Project{} = project, %Analysis{} = analysis, %Position{} = position, new_name) do
-    call(project, Engine, :rename, [analysis, position, new_name])
+  def rename(
+        %Project{} = project,
+        %Analysis{} = analysis,
+        %Position{} = position,
+        new_name,
+        compiled_call
+      ) do
+    call(project, Engine, :rename, [analysis, position, new_name, compiled_call])
   end
 
   defdelegate stop(project), to: EngineNode

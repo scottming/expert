@@ -218,7 +218,7 @@ defmodule Engine.Build.State do
     Build.with_lock(fn ->
       Engine.broadcast(file_compile_requested(uri: document.uri))
 
-      {elapsed_us, {result, imported_calls}} =
+      {elapsed_us, {result, compiler_traces}} =
         :timer.tc(fn ->
           Engine.Compilation.Tracer.document_compile(fn ->
             compile_document(project, document)
@@ -249,7 +249,7 @@ defmodule Engine.Build.State do
           uri: document.uri,
           elapsed_ms: elapsed_ms,
           document: document,
-          imported_calls: imported_calls
+          compiler_traces: compiler_traces
         )
       )
 

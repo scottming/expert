@@ -18,7 +18,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
   def extract(
         {:apply, apply_meta,
          [
-           {:__aliases__, _, module},
+           {:__aliases__, alias_meta, module},
            {:__block__, _, [function_name]},
            {:__block__, _,
             [
@@ -29,7 +29,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
       )
       when is_list(arg_list) and is_atom(function_name) do
     reducer
-    |> entry(apply_meta, apply_meta, module, function_name, arg_list)
+    |> entry(apply_meta, apply_meta, {module, alias_meta}, function_name, arg_list)
     |> without_further_analysis()
   end
 
@@ -37,7 +37,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
   def extract(
         {{:., _, [{:__aliases__, start_metadata, [:Kernel]}, :apply]}, apply_meta,
          [
-           {:__aliases__, _, module},
+           {:__aliases__, alias_meta, module},
            {:__block__, _, [function_name]},
            {:__block__, _, [arg_list]}
          ]},
@@ -45,7 +45,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
       )
       when is_list(arg_list) and is_atom(function_name) do
     reducer
-    |> entry(start_metadata, apply_meta, module, function_name, arg_list)
+    |> entry(start_metadata, apply_meta, {module, alias_meta}, function_name, arg_list)
     |> without_further_analysis()
   end
 
@@ -55,7 +55,9 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
         %Reducer{} = reducer
       )
       when is_atom(fn_name) do
-    case resolved_entry(reducer, start_metadata, end_metadata, module, fn_name, args) do
+    aliased = {module, start_metadata}
+
+    case resolved_entry(reducer, start_metadata, end_metadata, aliased, fn_name, args) do
       {:ok, entry, expanded} ->
         with true <- Enum.all?(module, &is_atom/1),
              {:ok, module_entry} <-
@@ -79,7 +81,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
         %Reducer{} = reducer
       )
       when is_atom(fn_name) do
-    entry(reducer, start_metadata, end_metadata, [:__MODULE__], fn_name, args)
+    entry(reducer, start_metadata, end_metadata, {[:__MODULE__], []}, fn_name, args)
   end
 
   # local function capture &downcase/1
@@ -92,7 +94,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
     {module, _, _} = resolve_local_call(reducer, position, fn_name, arity)
 
     reducer
-    |> entry(end_metadata, arity_meta, module, fn_name, arity)
+    |> entry(end_metadata, arity_meta, {module, []}, fn_name, arity)
     |> without_further_analysis()
   end
 
@@ -109,7 +111,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
         %Reducer{} = reducer
       ) do
     reducer
-    |> entry(start_metadata, end_metadata, module, function_name, arity)
+    |> entry(start_metadata, end_metadata, {module, start_metadata}, function_name, arity)
     # we return nil here to stop analysis from progressing down the syntax tree,
     # because if it did, the function head that deals with normal calls will pick
     # up the rest of the call and return a reference to MyModule.function/0, which
@@ -129,8 +131,10 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
          ]},
         %Reducer{} = reducer
       ) do
+    aliased = {[:__MODULE__], []}
+
     with {:ok, entry} <-
-           entry(reducer, start_metadata, end_metadata, [:__MODULE__], function_name, arity),
+           entry(reducer, start_metadata, end_metadata, aliased, function_name, arity),
          {:ok, module_entry} <-
            Extractors.Module.extract({:__MODULE__, start_metadata, nil}, reducer) do
       {:ok, [entry, module_entry], nil}
@@ -152,7 +156,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
 
     with {:ok, delegate} <- Delegate.parse(ast),
          {:ok, {module, function_name, arity}} <-
-           FunctionDefinition.fetch_delegated_mfa(delegate, analysis, position),
+           FunctionDefinition.fetch_delegated_mfa(delegate, reducer, position),
          {:ok, caller_module} <- Analyzer.current_module(analysis, position) do
       entry =
         Entry.reference(
@@ -182,7 +186,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
 
       {module, _, _} = resolve_local_call(reducer, position, fn_name, arity)
 
-      entry(reducer, meta, meta, [module], fn_name, args)
+      entry(reducer, meta, meta, {[module], []}, fn_name, args)
     end
   end
 
@@ -201,11 +205,18 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
          %Reducer{} = reducer,
          start_metadata,
          end_metadata,
-         module,
+         aliased,
          function_name,
          args_arity
        ) do
-    case resolved_entry(reducer, start_metadata, end_metadata, module, function_name, args_arity) do
+    case resolved_entry(
+           reducer,
+           start_metadata,
+           end_metadata,
+           aliased,
+           function_name,
+           args_arity
+         ) do
       {:ok, entry, _module} -> {:ok, entry}
       :ignored -> :ignored
     end
@@ -215,7 +226,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
          %Reducer{} = reducer,
          start_metadata,
          end_metadata,
-         module,
+         {module, alias_meta},
          function_name,
          args_arity
        ) do
@@ -235,7 +246,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
         :ignored
 
       _ ->
-        case Analyzer.expand_alias(module, reducer.analysis, range.start) do
+        case Reducer.expand_alias(reducer, module, alias_meta, range.start) do
           {:ok, module} ->
             mfa = Subject.mfa(module, function_name, arity)
 

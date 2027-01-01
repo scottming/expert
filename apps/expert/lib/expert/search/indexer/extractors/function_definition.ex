@@ -53,7 +53,7 @@ defmodule Expert.Search.Indexer.Extractors.FunctionDefinition do
          {:ok, module} <- Analyzer.current_module(reducer.analysis, detail_range.start),
          {:ok, delegate} <- Delegate.parse(node),
          {:ok, {delegated_module, delegated_name, arity}} <-
-           fetch_delegated_mfa(delegate, reducer.analysis, detail_range.start) do
+           fetch_delegated_mfa(delegate, reducer, detail_range.start) do
       metadata = %{
         original_arity: arity,
         original_function: delegated_name,
@@ -85,9 +85,9 @@ defmodule Expert.Search.Indexer.Extractors.FunctionDefinition do
     :ignored
   end
 
-  def fetch_delegated_mfa(%Delegate{} = delegate, analysis, position) do
-    with {:ok, segments} <- Delegate.fetch_target_segments(delegate),
-         {:ok, module} <- Analyzer.expand_alias(segments, analysis, position) do
+  def fetch_delegated_mfa(%Delegate{} = delegate, %Reducer{} = reducer, position) do
+    with {:ok, {:__aliases__, alias_meta, segments}} <- Delegate.fetch_option(delegate, :to),
+         {:ok, module} <- Reducer.expand_alias(reducer, segments, alias_meta, position) do
       {:ok, {module, Delegate.target_name(delegate), delegate.arities.last}}
     else
       _ ->

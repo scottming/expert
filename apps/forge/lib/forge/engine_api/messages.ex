@@ -32,7 +32,7 @@ defmodule Forge.EngineApi.Messages do
     diagnostics: [],
     elapsed_ms: 0,
     document: nil,
-    imported_calls: []
+    compiler_traces: []
 
   defrecord :file_deleted, project: nil, uri: nil
 
@@ -109,7 +109,7 @@ defmodule Forge.EngineApi.Messages do
             status: compile_status,
             elapsed_ms: non_neg_integer,
             document: Forge.Document.t(),
-            imported_calls: [{module(), [imported_call]}]
+            compiler_traces: [{module(), compiler_trace}]
           )
 
   @type module_updated ::
@@ -121,6 +121,13 @@ defmodule Forge.EngineApi.Messages do
           )
 
   @type imported_call :: {pos_integer(), pos_integer(), String.t(), String.t(), arity()}
+
+  @type alias_expansion :: {pos_integer(), pos_integer(), as :: String.t(), module :: String.t()}
+
+  @type compiler_trace :: %{
+          imported_calls: [imported_call],
+          alias_expansions: [alias_expansion]
+        }
 
   @type project_diagnostics ::
           record(:project_diagnostics,

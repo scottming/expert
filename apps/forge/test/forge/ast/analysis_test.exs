@@ -23,6 +23,22 @@ defmodule Forge.Ast.AnalysisTest do
     end
   end
 
+  defmodule CaseLike do
+    defmacro __using__(_opts) do
+      quote do
+        import Forge.Ast.AnalysisTest.{Imports}
+
+        alias Forge.Ast.AnalysisTest.Target.{Fake, Nested.Repo}
+
+        require Forge.Ast.AnalysisTest.{Drops}
+      end
+    end
+  end
+
+  defmodule Imports do
+    def imported, do: :ok
+  end
+
   defmodule Drops do
     defmacro options(_options), do: :ok
 
@@ -163,5 +179,30 @@ defmodule Forge.Ast.AnalysisTest do
   defp cursor_env(source) do
     {position, document} = pop_cursor(source, as: :document)
     Analysis.cursor_env(document, position)
+  end
+
+  describe "expanding a use that injects multi-alias directives" do
+    test "adds their aliases and imports" do
+      {position, document} =
+        pop_cursor(
+          """
+          defmodule Example do
+            use #{inspect(CaseLike)}
+            |
+          end
+          """,
+          as: :document
+        )
+
+      analysis = Forge.Ast.analyze(document, expand_uses: true)
+      [scope | _] = Analysis.scopes_at(analysis, position)
+      aliases = Map.new(scope.aliases, &{&1.as, &1.module})
+
+      assert aliases[[:Fake]] == [:Forge, :Ast, :AnalysisTest, :Target, :Fake]
+      assert aliases[[:Repo]] == [:Forge, :Ast, :AnalysisTest, :Target, :Nested, :Repo]
+
+      assert [use] = scope.uses
+      assert {Imports, :imported, 0} in use.imported_mfas
+    end
   end
 end

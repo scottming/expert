@@ -29,7 +29,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
       id: 1,
       params: %Structures.RenameParams{
         text_document: %Structures.TextDocumentIdentifier{uri: uri},
-        position: %Structures.Position{line: 1, character: 7},
+        position: Document.Position.new(document, 2, 8),
         new_name: "execute"
       }
     }
@@ -42,7 +42,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :rename, fn ^project, _, _, _ -> {:error, {:invalid_name, "Foo"}} end)
+    patch(EngineApi, :rename, fn ^project, _, _, _, _ -> {:error, {:invalid_name, "Foo"}} end)
 
     assert {:error, :request_failed, message} = Rename.handle(request, context)
     assert message =~ ~s("Foo" is not a valid function name)
@@ -59,7 +59,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
         character: 8
       })
 
-    patch(EngineApi, :rename, fn ^project, _, _, _ ->
+    patch(EngineApi, :rename, fn ^project, _, _, _, _ ->
       {:error, {:stale_reference, "/tmp/a.ex", range}}
     end)
 
@@ -73,7 +73,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :rename, fn ^project, _, _, _ -> {:ok, []} end)
+    patch(EngineApi, :rename, fn ^project, _, _, _, _ -> {:ok, []} end)
 
     assert {:ok, nil} = Rename.handle(request, context)
   end
@@ -83,7 +83,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :rename, fn ^project, _, _, _ -> {:error, :not_renamable} end)
+    patch(EngineApi, :rename, fn ^project, _, _, _, _ -> {:error, :not_renamable} end)
 
     assert {:ok, nil} = Rename.handle(request, context)
   end
@@ -93,7 +93,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :rename, fn ^project, _, _, _ ->
+    patch(EngineApi, :rename, fn ^project, _, _, _, _ ->
       {:error, {:name_conflict, {MyApp.Users, :existing, 1}, :already_defined}}
     end)
 
@@ -106,7 +106,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :rename, fn ^project, _, _, _ ->
+    patch(EngineApi, :rename, fn ^project, _, _, _, _ ->
       {:error, {:name_conflict, {MyApp.Users, :length, 1}, {:imported, Kernel}}}
     end)
 
@@ -129,7 +129,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
       request: request,
       context: context
     } do
-      patch(EngineApi, :rename, fn ^project, _, _, _ ->
+      patch(EngineApi, :rename, fn ^project, _, _, _, _ ->
         {:error, {:unsupported_rename, {MyApp.Server, :init, 1}, unquote(Macro.escape(reason))}}
       end)
 
@@ -143,7 +143,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :rename, fn ^project, _, _, _ -> {:error, :index_not_ready} end)
+    patch(EngineApi, :rename, fn ^project, _, _, _, _ -> {:error, :index_not_ready} end)
 
     assert {:error, :request_failed, message} = Rename.handle(request, context)
     assert message == "Cannot rename yet: the project is still being indexed."
@@ -154,7 +154,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
     request: request,
     context: context
   } do
-    patch(EngineApi, :rename, fn ^project, _, _, _ -> {:error, {:search_failed, :timeout}} end)
+    patch(EngineApi, :rename, fn ^project, _, _, _, _ -> {:error, {:search_failed, :timeout}} end)
 
     assert {:error, :request_failed, message} = Rename.handle(request, context)
     assert message =~ "search index"
@@ -174,7 +174,7 @@ defmodule Expert.Provider.Handlers.RenameTest do
         Changes.new(unopened, [edit(unopened, "execute")], nil)
       ]
 
-      patch(EngineApi, :rename, fn ^project, _, _, _ -> {:ok, results} end)
+      patch(EngineApi, :rename, fn ^project, _, _, _, _ -> {:ok, results} end)
 
       {:ok, opened_uri: opened_uri, unopened_uri: unopened_uri}
     end

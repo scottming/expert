@@ -5,7 +5,6 @@ defmodule Expert.Search.Indexer.Extractors.FunctionImport do
   The references use the `{:function, :import}` type so they never count as calls.
   """
 
-  alias Expert.Search.Indexer.Analyzer
   alias Expert.Search.Indexer.Source.Reducer
   alias Expert.Search.Subject
   alias Forge.Document.Position
@@ -13,13 +12,13 @@ defmodule Expert.Search.Indexer.Extractors.FunctionImport do
   alias Forge.Search.Indexer.Entry
 
   def extract(
-        {:import, _, [{:__aliases__, _, segments}, [_ | _] = options]},
+        {:import, _, [{:__aliases__, alias_meta, segments}, [_ | _] = options]},
         %Reducer{} = reducer
       ) do
     document = reducer.analysis.document
 
     with {:ok, module} <-
-           Analyzer.expand_alias(segments, reducer.analysis, Reducer.position(reducer)),
+           Reducer.expand_alias(reducer, segments, alias_meta, Reducer.position(reducer)),
          [_ | _] = names <- imported_names(options) do
       block = Reducer.current_block(reducer)
       application = Reducer.application(reducer, module)

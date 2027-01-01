@@ -9,8 +9,9 @@ defmodule Engine.Compilation.Tracer do
 
   @table __MODULE__
   @compiled_file {__MODULE__, :compiled_file}
+  @source_hash {__MODULE__, :source_hash}
   @traced_function {__MODULE__, :traced_function}
-  @info_version "1"
+  @info_version "2"
 
   def start_link(_) do
     GenServer.start_link(__MODULE__, [], name: __MODULE__)
@@ -22,7 +23,7 @@ defmodule Engine.Compilation.Tracer do
     {:ok, table}
   end
 
-  # calls from unsaved editor text are returned with the compile result instead of written
+  # what is traced from unsaved editor text is returned with the compile result instead of written
   def document_compile(fun) do
     :ets.insert(@table, {:document_compile, true})
 
@@ -36,6 +37,8 @@ defmodule Engine.Compilation.Tracer do
 
   def trace(:start, %Macro.Env{} = env) do
     Process.put(@compiled_file, env.file)
+    # tells the manager which text the positions of a build's info file belong to
+    Process.put(@source_hash, {env.file, source_hash(env.file)})
     Process.delete(@traced_function)
     :ok
   end
@@ -54,15 +57,35 @@ defmodule Engine.Compilation.Tracer do
     :ok
   end
 
+  # the compiler only emits this for the head of an alias, such as `Users` in `Users.Nested`
+  def trace({:alias_expansion, meta, as, module}, %Macro.Env{} = env) do
+    trace_environment(env)
+
+    with line when is_integer(line) <- meta[:line],
+         column when is_integer(column) <- meta[:column] do
+      expansion = {line, column, Atom.to_string(as), Atom.to_string(module)}
+      :ets.insert(@table, {{env.lexical_tracker, :alias, env.module}, {env.file, expansion}})
+    end
+
+    :ok
+  end
+
   def trace({:on_module, module_binary, _filename}, %Macro.Env{} = env) do
     calls = take(@table, {env.lexical_tracker, :pending, env.module})
+    expansions = take(@table, {env.lexical_tracker, :alias, env.module})
     traced = take(@table, {env.lexical_tracker, :environment, env.module})
 
     if :ets.member(@table, :document_compile) do
-      own = for {file, call} <- calls, file == env.file, do: call
+      own = %{
+        imported_calls: for({file, call} <- calls, file == env.file, do: call),
+        alias_expansions:
+          for({file, expansion} <- expansions, file == env.file, uniq: true, do: expansion)
+      }
+
       :ets.insert(@table, {{:document_compile, :defined}, {env.module, own}})
     else
-      write_info(env.module, env.file, info(env.file, calls, traced, module_binary))
+      info = info(env.file, calls, expansions, traced, module_binary)
+      write_info(env.module, env.file, info)
     end
 
     message = extract_module_updated(env.module, module_binary, env.file)
@@ -74,6 +97,7 @@ defmodule Engine.Compilation.Tracer do
   # a module that failed to compile never reached on_module
   def trace(:stop, %Macro.Env{} = env) do
     Process.delete(@compiled_file)
+    Process.delete(@source_hash)
     Process.delete(@traced_function)
     :ets.match_delete(@table, {{env.lexical_tracker, :_, :_}, :_})
     :ok
@@ -179,10 +203,18 @@ defmodule Engine.Compilation.Tracer do
 
   defp trace_environment(_env), do: :ok
 
-  # calls in code from another file have that file's positions, so they go under it;
+  defp source_hash(file) do
+    case File.read(file) do
+      {:ok, source} -> :erlang.md5(source)
+      {:error, _reason} -> nil
+    end
+  end
+
+  # calls and aliases in code from another file have that file's positions, so they go under it;
   # macro-generated code carries the macro's file, so only declared resources are kept
-  defp info(compiled, calls, traced, binary) do
-    files = for {file, _call} <- calls, uniq: true, do: file
+  defp info(compiled, calls, expansions, traced, binary) do
+    files = for {file, _} <- calls ++ expansions, uniq: true, do: file
+
     foreign = Enum.uniq(files ++ for({file, _, _, _} <- traced, do: file)) -- [compiled]
     resources = if foreign == [], do: MapSet.new(), else: resources(binary)
 
@@ -190,23 +222,37 @@ defmodule Engine.Compilation.Tracer do
         path = Path.expand(file),
         file == compiled or MapSet.member?(resources, path),
         into: %{} do
-      environments =
-        for {^file, {function, arity}, aliases, imports} <- traced, uniq: true do
-          %{
-            function: {Atom.to_string(function), arity},
-            aliases:
-              Map.new(aliases, fn {as, module} -> {Module.split(as), Atom.to_string(module)} end),
-            imports:
-              for(
-                {module, names} <- imports,
-                {name, arity} <- names,
-                do: {Atom.to_string(module), Atom.to_string(name), arity}
-              )
-          }
-        end
+      entry = %{
+        calls: for({^file, call} <- calls, do: call),
+        alias_expansions: for({^file, expansion} <- expansions, uniq: true, do: expansion),
+        environments: environments(file, traced),
+        source_hash: if(file == compiled, do: compiled_source_hash(compiled))
+      }
 
-      entry = %{calls: for({^file, call} <- calls, do: call), environments: environments}
       {Forge.Path.normalize(path), entry}
+    end
+  end
+
+  defp compiled_source_hash(compiled) do
+    case Process.get(@source_hash) do
+      {^compiled, hash} -> hash
+      _ -> nil
+    end
+  end
+
+  defp environments(file, traced) do
+    for {^file, {function, arity}, aliases, imports} <- traced, uniq: true do
+      %{
+        function: {Atom.to_string(function), arity},
+        aliases:
+          Map.new(aliases, fn {as, module} -> {Module.split(as), Atom.to_string(module)} end),
+        imports:
+          for(
+            {module, names} <- imports,
+            {name, arity} <- names,
+            do: {Atom.to_string(module), Atom.to_string(name), arity}
+          )
+      }
     end
   end
 

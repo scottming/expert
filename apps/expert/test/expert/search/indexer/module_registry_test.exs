@@ -76,7 +76,7 @@ defmodule Expert.Search.Indexer.ModuleRegistryTest do
     refute ModuleRegistry.available_module?(project, Kernel)
   end
 
-  test "reads a build's imported calls from next to the module's beam", %{
+  test "reads a build's compiler trace from next to the module's beam", %{
     project: project,
     tmp_dir: tmp_dir
   } do
@@ -86,9 +86,15 @@ defmodule Expert.Search.Indexer.ModuleRegistryTest do
 
     template = Path.join(tmp_dir, "example.eex")
     calls = [{3, 5, "Elixir.Built", "called", 1}]
+    expansions = [{4, 7, "Elixir.Users", "Elixir.Built.Users"}]
 
     info = %{
-      Forge.Path.normalize(file) => %{calls: calls, environments: []},
+      Forge.Path.normalize(file) => %{
+        calls: calls,
+        alias_expansions: expansions,
+        environments: [],
+        source_hash: "hash"
+      },
       Forge.Path.normalize(template) => %{
         calls: [{1, 1, "Elixir.Built", "other", 1}],
         environments: []
@@ -107,16 +113,23 @@ defmodule Expert.Search.Indexer.ModuleRegistryTest do
       []
     )
 
-    assert ModuleRegistry.imported_calls(project, Example, file) ==
-             %{{3, 5} => {"Elixir.Built", "called", 1}}
+    assert ModuleRegistry.compiler_trace(project, Example, file) == %{
+             imported_calls: %{{3, 5} => {"Elixir.Built", "called", 1}},
+             alias_expansions: expansions,
+             source_hash: "hash"
+           }
 
-    assert ModuleRegistry.imported_calls(project, Example, template) ==
-             %{{1, 1} => {"Elixir.Built", "other", 1}}
+    # info written before aliases were traced
+    assert ModuleRegistry.compiler_trace(project, Example, template) == %{
+             imported_calls: %{{1, 1} => {"Elixir.Built", "other", 1}},
+             alias_expansions: [],
+             source_hash: nil
+           }
 
-    assert ModuleRegistry.imported_calls(project, Example, Path.join(tmp_dir, "other.ex")) == nil
+    assert ModuleRegistry.compiler_trace(project, Example, Path.join(tmp_dir, "other.ex")) == nil
 
-    assert ModuleRegistry.imported_calls(project, Untraced, file) == nil
-    assert ModuleRegistry.imported_calls(project, Unknown, file) == nil
+    assert ModuleRegistry.compiler_trace(project, Untraced, file) == nil
+    assert ModuleRegistry.compiler_trace(project, Unknown, file) == nil
   end
 
   test "reads the environments of the files a module compiled code from", %{tmp_dir: tmp_dir} do

@@ -23,26 +23,26 @@ defmodule Expert.Search.Indexer.Source do
     |> Indexer.Quoted.index(extractors)
   end
 
-  # Project compiled files have their imported calls resolved by the compiler tracer.
+  # Project compiled files have their imported calls and aliases resolved by the compiler tracer.
   # The tracer does not run for script files, so we need to expand their uses to resolve them.
   def index_document(%Document{} = document, extractors, project) do
     analysis = Ast.analyze(document)
-    imported_calls = Reducer.built_imported_calls(analysis, project)
+    compiler_traces = Reducer.built_traces(analysis, project)
 
     analysis =
-      if traced?(analysis, imported_calls) do
+      if traced?(analysis, compiler_traces) do
         analysis
       else
         EngineApi.analyze(project, document, expand_uses: true)
       end
 
-    Indexer.Quoted.index(analysis, extractors, project, imported_calls)
+    Indexer.Quoted.index(analysis, extractors, project, compiler_traces)
   end
 
-  defp traced?(analysis, imported_calls) do
+  defp traced?(analysis, compiler_traces) do
     case Reducer.defined_modules(analysis) do
       [] -> false
-      modules -> Enum.all?(modules, &Map.has_key?(imported_calls, &1))
+      modules -> Enum.all?(modules, &Map.has_key?(compiler_traces, &1))
     end
   end
 end

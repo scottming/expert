@@ -73,8 +73,8 @@ defmodule Expert.Search.Indexer.Extractors.StructReference do
     )
   end
 
-  defp expand_alias({:__aliases__, _, struct_alias}, %Reducer{} = reducer) do
-    Analyzer.expand_alias(struct_alias, reducer.analysis, Reducer.position(reducer))
+  defp expand_alias({:__aliases__, alias_meta, struct_alias}, %Reducer{} = reducer) do
+    Reducer.expand_alias(reducer, struct_alias, alias_meta, Reducer.position(reducer))
   end
 
   defp expand_alias({:__MODULE__, _, _}, %Reducer{} = reducer) do

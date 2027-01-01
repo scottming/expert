@@ -7,6 +7,7 @@ defmodule Expert.Provider.Handlers.PrepareRename do
   """
   @behaviour Expert.Provider.Handler
 
+  alias Expert.CodeIntelligence.References
   alias Expert.Document.Context
   alias Expert.EngineApi
   alias Expert.Provider.RenameError
@@ -34,7 +35,9 @@ defmodule Expert.Provider.Handlers.PrepareRename do
   end
 
   defp prepare_rename(project, analysis, position) do
-    case EngineApi.prepare_rename(project, analysis, position) do
+    compiled_call = References.compiled_call(project, analysis, position)
+
+    case EngineApi.prepare_rename(project, analysis, position, compiled_call) do
       {:ok, placeholder, range} when is_binary(placeholder) ->
         with {:ok, lsp_range} <- Convertible.to_lsp(range) do
           {:ok, %{range: lsp_range, placeholder: placeholder}}

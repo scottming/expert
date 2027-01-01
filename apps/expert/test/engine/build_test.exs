@@ -164,7 +164,7 @@ defmodule Engine.BuildTest do
             Path.join(Project.root_path(project), "apps/#{app}/lib/umbrella/#{app}.ex")
           )
 
-        assert %{^file => %{calls: calls, environments: []}} =
+        assert %{^file => %{calls: calls, alias_expansions: _, environments: []}} =
                  path |> File.read!() |> :erlang.binary_to_term()
 
         assert {2, 3, "Elixir.Kernel", "def", 2} in calls
@@ -175,10 +175,11 @@ defmodule Engine.BuildTest do
   describe "compiling a document" do
     setup [:with_metadata_project]
 
-    test "sends the document and the imported calls traced from it", %{project: project} do
+    test "sends the document and what the compiler traced from it", %{project: project} do
       source = ~S[
         defmodule Traced do
-          def run(list), do: length(list)
+          alias Enum, as: List
+          def run(list), do: length(list) + List.count(list)
         end
       ]
       compile_document(project, source)
@@ -186,14 +187,15 @@ defmodule Engine.BuildTest do
       assert_receive file_compiled(
                        status: :success,
                        document: %Document{} = document,
-                       imported_calls: [{Traced, calls}]
+                       compiler_traces: [{Traced, trace}]
                      )
 
       assert Document.to_string(document) == source
-      assert {3, 30, "Elixir.Kernel", "length", 1} in calls
+      assert {4, 30, "Elixir.Kernel", "length", 1} in trace.imported_calls
+      assert {4, 45, "Elixir.List", "Elixir.Enum"} in trace.alias_expansions
     end
 
-    test "sends no imported calls for a document that fails to compile", %{project: project} do
+    test "sends no traces for a document that fails to compile", %{project: project} do
       source = ~S[
         defmodule Failing do
           def run(list), do: missing(list)
@@ -201,7 +203,7 @@ defmodule Engine.BuildTest do
       ]
       compile_document(project, source)
 
-      assert_receive file_compiled(status: :error, document: %Document{}, imported_calls: [])
+      assert_receive file_compiled(status: :error, document: %Document{}, compiler_traces: [])
     end
   end
 

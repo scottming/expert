@@ -27,17 +27,19 @@ defmodule Engine.CodeMod.Rename.Function do
           sites: [Guard.site()]
         }
 
-  @spec prepare(Analysis.t(), Position.t()) ::
+  # `compiled_call` is the manager's knowledge of the function the call was compiled to
+  @spec prepare(Analysis.t(), Position.t(), mfa() | nil) ::
           {:ok, {:function, target()}, Range.t()}
           | {:error,
              :not_renamable
              | {:unsupported_rename, {module(), atom(), arity()}, Guard.reason()}
              | {:stale_reference, Path.t(), Range.t()}
              | Index.error()}
-  def prepare(%Analysis{} = analysis, %Position{} = position) do
+  def prepare(%Analysis{} = analysis, %Position{} = position, compiled_call) do
     project = Engine.get_project()
 
-    with {:ok, {:call, module, fun_name, arity}, range} <- resolve_call(analysis, position),
+    with {:ok, {:call, module, fun_name, arity}, range} <-
+           resolve_call(analysis, position, compiled_call),
          {:ok, group} <- definition_group(project, module, fun_name, arity),
          {:ok, target} <- load_sites(group),
          :ok <- Guard.check(target) do
@@ -45,10 +47,16 @@ defmodule Engine.CodeMod.Rename.Function do
     end
   end
 
-  defp resolve_call(analysis, position) do
+  defp resolve_call(analysis, position, compiled_call) do
     case Entity.resolve(analysis, position) do
-      {:ok, {:call, module, _fun_name, _arity}, _range} = resolved when not is_nil(module) ->
-        resolved
+      {:ok, {:call, module, fun_name, _arity}, range} = resolved when not is_nil(module) ->
+        case compiled_call do
+          {compiled_module, ^fun_name, arity} ->
+            {:ok, {:call, compiled_module, fun_name, arity}, range}
+
+          _ ->
+            resolved
+        end
 
       _ ->
         {:error, :not_renamable}

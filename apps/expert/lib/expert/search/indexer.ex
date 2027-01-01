@@ -13,6 +13,7 @@ defmodule Expert.Search.Indexer do
   alias Expert.Search.Store
   alias Expert.Search.Subject
   alias Forge.Ast
+  alias Forge.Ast.Analysis
   alias Forge.Document
   alias Forge.Project
 
@@ -60,18 +61,36 @@ defmodule Expert.Search.Indexer do
     Enum.map(Integrations.indexer_module_names(), &(&1 <> " without the engine"))
   end
 
-  def document(%Project{} = project, %Forge.Document{} = document, imported_calls) do
-    imported_calls =
-      Map.new(imported_calls, fn {module, calls} ->
-        {module,
-         Map.new(calls, fn {line, column, imported_module, name, arity} ->
-           {{line, column}, {imported_module, name, arity}}
-         end)}
+  # a document that doesn't parse has nothing to replace its entries with
+  def document(%Project{} = project, %Forge.Document{} = document, compiler_traces) do
+    case Forge.Ast.analyze(document) do
+      %Analysis{valid?: true} = analysis ->
+        compiler_traces = document_traces(project, analysis, compiler_traces)
+        {:ok, entries} = Quoted.index_with_cleanup(analysis, project, compiler_traces)
+        {:ok, document.path, entries}
+
+      %Analysis{} ->
+        :unparsable
+    end
+  end
+
+  # A module that failed to compile has no trace of its own. What its last build expanded
+  # its aliases to stands in, by name, as the build's positions are those of another text.
+  # The build's imported calls are never used for a document.
+  defp document_traces(project, analysis, compiler_traces) do
+    traced =
+      Map.new(compiler_traces, fn {module, trace} ->
+        {module, %{trace | imported_calls: ModuleRegistry.by_position(trace.imported_calls)}}
       end)
 
-    analysis = Forge.Ast.analyze(document)
-    {:ok, entries} = Quoted.index_with_cleanup(analysis, project, imported_calls)
-    {:ok, document.path, entries}
+    untraced = Enum.reject(Reducer.defined_modules(analysis), &Map.has_key?(traced, &1))
+
+    built =
+      for {module, trace} <- Reducer.built_traces(analysis, project, untraced), into: %{} do
+        {module, %{trace | imported_calls: %{}, source_hash: nil}}
+      end
+
+    Map.merge(built, traced)
   end
 
   defp build_index(%Project{} = project, opts) do
@@ -358,8 +377,8 @@ defmodule Expert.Search.Indexer do
   defp source_indexer(project, false) do
     fn path, source ->
       analysis = path |> Document.new(source, 1) |> Ast.analyze()
-      imported_calls = Reducer.built_imported_calls(analysis, project)
-      Quoted.index(analysis, nil, project, imported_calls)
+      compiler_traces = Reducer.built_traces(analysis, project)
+      Quoted.index(analysis, nil, project, compiler_traces)
     end
   end
 
