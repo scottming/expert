@@ -52,7 +52,7 @@ defmodule Expert.Search.Store.Backends.Sqlite do
   @busy_timeout_ms Application.compile_env(:expert, :search_store_sqlite_busy_timeout_ms, 5_000)
 
   defmodule State do
-    defstruct [:conn, :database_path, :project, :runtime_versions, :names]
+    defstruct [:conn, :database_path, :project, :runtime_versions, :names, read_only?: false]
   end
 
   @impl Backend
@@ -201,6 +201,29 @@ defmodule Expert.Search.Store.Backends.Sqlite do
     GenServer.call(name(project), {:parent, entry}, :infinity)
   end
 
+  @doc """
+  Returns the schema version a database was written with, without changing it.
+  """
+  @spec stored_schema_version(Path.t()) :: {:ok, integer() | nil} | :missing | {:error, term()}
+  def stored_schema_version(database_path) do
+    if File.exists?(database_path) do
+      with {:ok, conn} <- open_read_only(database_path) do
+        result = query(%State{conn: conn}, "SELECT MAX(version) FROM schema")
+        Exqlite.Basic.close(conn)
+
+        case result do
+          {:ok, [[version]]} -> {:ok, version}
+          {:ok, []} -> {:ok, nil}
+          {:error, _} = error -> error
+        end
+      end
+    else
+      :missing
+    end
+  end
+
+  def schema_version, do: @schema_version
+
   def start_link(%Project{} = project), do: start_link(project, [])
 
   def start_link(%Project{} = project, opts) when is_list(opts) do
@@ -255,6 +278,7 @@ defmodule Expert.Search.Store.Backends.Sqlite do
     {:ok,
      %State{
        database_path: database_path,
+       read_only?: Keyword.get(opts, :read_only, false),
        project: project,
        runtime_versions: runtime_versions,
        # We store names in an ets cache for the duration of the index run so we avoid
@@ -868,6 +892,20 @@ defmodule Expert.Search.Store.Backends.Sqlite do
       prepare_open_database(state)
     else
       open_database(state)
+    end
+  end
+
+  # Reading must neither create nor repair: another Expert may be writing the database.
+  defp open_database(%State{read_only?: true} = state) do
+    with {:ok, conn} <- open_read_only(state.database_path),
+         state = %State{state | conn: conn},
+         {:ok, [[@schema_version]]} <- query(state, "SELECT MAX(version) FROM schema"),
+         {:ok, rows} <- query(state, "SELECT 1 FROM defs UNION ALL SELECT 1 FROM refs LIMIT 1") do
+      status = if rows == [], do: :empty, else: :stale
+      {{:ok, status}, state}
+    else
+      {:ok, [[version]]} -> {{:error, {:schema_version, version}}, state}
+      {:error, _} = error -> {error, state}
     end
   end
 
@@ -1847,6 +1885,14 @@ defmodule Expert.Search.Store.Backends.Sqlite do
 
   defp database_files(database_path) do
     [database_path, database_path <> "-wal", database_path <> "-shm"]
+  end
+
+  defp open_read_only(database_path) do
+    with {:ok, conn} <-
+           Exqlite.Connection.connect(database: database_path, mode: :readonly),
+         :ok <- exec(%State{conn: conn}, "PRAGMA busy_timeout = #{@busy_timeout_ms}") do
+      {:ok, conn}
+    end
   end
 
   defp ensure_database_directory(%State{} = state) do

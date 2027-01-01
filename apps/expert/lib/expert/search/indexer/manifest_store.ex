@@ -12,17 +12,38 @@ defmodule Expert.Search.Indexer.ManifestStore do
 
   @doc false
   def load(%Project{} = project) do
+    case read(project) do
+      {:ok, manifest, _digest} ->
+        {:ok, manifest}
+
+      :missing ->
+        :missing
+
+      :unreadable ->
+        invalidate(project)
+        :missing
+    end
+  end
+
+  @doc "Reads the manifest and a digest of it, leaving the file as it is."
+  def read(%Project{} = project) do
     with {:ok, binary} <- File.read(manifest_path(project)),
          {:ok, %{entries: entries}} when is_list(entries) <- safe_binary_to_term(binary),
          {:ok, manifest} <- decode_entries(entries) do
-      {:ok, manifest}
+      {:ok, manifest, :erlang.md5(binary)}
     else
-      {:error, :enoent} ->
-        :missing
+      {:error, :enoent} -> :missing
+      _ -> :unreadable
+    end
+  end
 
-      _ ->
-        invalidate(project)
-        :missing
+  @doc "Returns the integrations recorded for the index, or `nil`."
+  def recorded_integrations(%Project{} = project) do
+    with {:ok, binary} <- File.read(integrations_path(project)),
+         {:ok, names} when is_list(names) <- safe_binary_to_term(binary) do
+      names
+    else
+      _ -> nil
     end
   end
 
@@ -36,12 +57,7 @@ defmodule Expert.Search.Indexer.ManifestStore do
 
   def integrations_changed?(%Project{} = project, %Manifest{}, indexer_module_names)
       when is_list(indexer_module_names) do
-    with {:ok, binary} <- File.read(integrations_path(project)),
-         {:ok, recorded_names} when is_list(recorded_names) <- safe_binary_to_term(binary) do
-      recorded_names != indexer_module_names
-    else
-      _ -> true
-    end
+    recorded_integrations(project) != indexer_module_names
   end
 
   def record_integrations(%Project{} = project, indexer_module_names)
@@ -68,7 +84,8 @@ defmodule Expert.Search.Indexer.ManifestStore do
   end
 
   defp write_file(path, binary) do
-    tmp_path = path <> ".tmp"
+    # two Experts on one project must not write into the same temporary file
+    tmp_path = "#{path}.#{System.pid()}.tmp"
 
     with :ok <- File.write(tmp_path, binary),
          :ok <- File.rename(tmp_path, path) do

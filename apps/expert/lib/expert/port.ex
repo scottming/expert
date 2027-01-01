@@ -374,7 +374,9 @@ defmodule Expert.Port do
   end
 
   defp cmd_with_timeout(shell, args, env, timeout) do
-    task = Task.async(fn -> System.cmd(shell, args, env: env) end)
+    # Shell startup files can write warnings, which would end up in our own stderr.
+    args = ["-c", "exec \"$@\" 2>/dev/null", "sh", shell | args]
+    task = Task.async(fn -> System.cmd("/bin/sh", args, env: env) end)
 
     # Do not add Task.shutdown/1's default five-second grace period to each attempt.
     case Task.yield(task, timeout) || Task.shutdown(task, :brutal_kill) do

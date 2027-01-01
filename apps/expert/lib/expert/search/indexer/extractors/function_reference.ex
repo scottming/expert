@@ -331,6 +331,9 @@ defmodule Expert.Search.Indexer.Extractors.FunctionReference do
     end
   end
 
+  @doc "Whether calls written without their module are left out of the index."
+  def excluded?(function_name), do: function_name in excluded_functions()
+
   defp excluded_functions do
     case :persistent_term.get(@excluded_functions_key, :not_found) do
       :not_found ->
