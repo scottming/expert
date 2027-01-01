@@ -50,7 +50,7 @@ defmodule Forge.Ast.Analysis.Scope do
     %__MODULE__{id: :global, range: range}
   end
 
-  @spec alias_map(t(), scope_position()) :: %{[module()] => t()}
+  @spec alias_map(t(), scope_position()) :: %{[module()] => Alias.t()}
   def alias_map(%__MODULE__{} = scope, position \\ :end) do
     scope.aliases
     # aliases are stored newest first, so reversing them ensures
