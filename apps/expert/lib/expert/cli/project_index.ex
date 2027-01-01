@@ -1,6 +1,6 @@
-defmodule Expert.CLI.Refs.Index do
+defmodule Expert.CLI.ProjectIndex do
   @moduledoc """
-  Finds the project of `expert refs` and how far its index can be trusted, without
+  Finds the project of a command and how far its index can be trusted, without
   starting an engine and without changing anything.
   """
 
@@ -32,6 +32,7 @@ defmodule Expert.CLI.Refs.Index do
 
   @template_extensions [".eex", ".heex", ".leex"]
   @skipped_directories ["deps", "_build", "node_modules"]
+  # named after the first command that wrote it, and kept so that it is still read
   @state_file "refs_state.etf"
   @max_links 40
 
@@ -45,6 +46,10 @@ defmodule Expert.CLI.Refs.Index do
       root_uri -> {:ok, root_uri |> Document.Path.from_uri() |> realpath()}
     end
   end
+
+  @doc "Whether a path, relative to the project, is a test's."
+  @spec test?(Path.t()) :: boolean()
+  def test?(relative_path), do: relative_path =~ ~r{(\A|/)test/}
 
   @doc """
   Resolves the symbolic links of a path.

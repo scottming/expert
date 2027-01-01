@@ -1,14 +1,14 @@
 defmodule Expert.CLI.Refs.FormatTest do
   use ExUnit.Case, async: true
 
+  alias Expert.CLI.FunctionName
   alias Expert.CLI.Refs.Answer
   alias Expert.CLI.Refs.Format
-  alias Expert.CLI.Refs.Query
 
   @root "/p"
 
   defp answer(overrides \\ []) do
-    {:ok, query} = Query.parse(Keyword.get(overrides, :input, "T.Users.get/1"))
+    {:ok, query} = FunctionName.parse(Keyword.get(overrides, :input, "T.Users.get/1"))
 
     struct!(
       %Answer{

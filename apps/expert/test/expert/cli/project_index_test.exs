@@ -1,7 +1,7 @@
-defmodule Expert.CLI.Refs.IndexTest do
+defmodule Expert.CLI.ProjectIndexTest do
   use ExUnit.Case, async: false
 
-  alias Expert.CLI.Refs.Index
+  alias Expert.CLI.ProjectIndex
   alias Expert.Integrations
   alias Expert.Search
   alias Expert.Search.Indexer.Manifest
@@ -16,7 +16,7 @@ defmodule Expert.CLI.Refs.IndexTest do
   @versions %{erlang: Forge.VM.Versions.current().erlang, elixir: System.version()}
 
   setup %{tmp_dir: tmp_dir} do
-    root = Index.realpath(tmp_dir)
+    root = ProjectIndex.realpath(tmp_dir)
 
     write(root, "mix.exs", """
     defmodule IndexTest.MixProject do
@@ -74,10 +74,10 @@ defmodule Expert.CLI.Refs.IndexTest do
 
   describe "finding the project" do
     test "is the nearest mix project, from a directory or a file in it", %{root: root} do
-      assert Index.project_root(root) == {:ok, root}
-      assert Index.project_root(Path.join(root, "lib")) == {:ok, root}
-      assert Index.project_root(Path.join(root, "lib/a.ex")) == {:ok, root}
-      assert Index.project_root(Path.join(root, "deps/dep")) == {:ok, root}
+      assert ProjectIndex.project_root(root) == {:ok, root}
+      assert ProjectIndex.project_root(Path.join(root, "lib")) == {:ok, root}
+      assert ProjectIndex.project_root(Path.join(root, "lib/a.ex")) == {:ok, root}
+      assert ProjectIndex.project_root(Path.join(root, "deps/dep")) == {:ok, root}
     end
 
     test "is the umbrella for one of its apps", %{root: root} do
@@ -90,26 +90,26 @@ defmodule Expert.CLI.Refs.IndexTest do
 
       write(root, "umbrella/apps/one/mix.exs", "")
 
-      assert Index.project_root(Path.join(root, "umbrella/apps/one")) ==
+      assert ProjectIndex.project_root(Path.join(root, "umbrella/apps/one")) ==
                {:ok, Path.join(root, "umbrella")}
     end
 
     test "is not there without a mix.exs" do
-      assert Index.project_root("/") == :error
+      assert ProjectIndex.project_root("/") == :error
     end
 
     test "resolves symbolic links", %{root: root} do
       link = Path.join(root, "link")
       File.ln_s!("lib", link)
 
-      assert Index.realpath(Path.join(link, "a.ex")) == Path.join(root, "lib/a.ex")
-      assert Index.project_root(link) == {:ok, root}
+      assert ProjectIndex.realpath(Path.join(link, "a.ex")) == Path.join(root, "lib/a.ex")
+      assert ProjectIndex.project_root(link) == {:ok, root}
     end
   end
 
   test "reports a missing index", %{project: project, root: root} do
-    assert {:ok, %Index{schema: :missing, changed: [], complete?: false} = index} =
-             Index.inspect(project)
+    assert {:ok, %ProjectIndex{schema: :missing, changed: [], complete?: false} = index} =
+             ProjectIndex.inspect(project)
 
     assert relative(index.files, root) == ["lib/a.ex", "lib/page.heex", "mix.exs"]
   end
@@ -117,8 +117,8 @@ defmodule Expert.CLI.Refs.IndexTest do
   test "is fresh when the sources are the ones indexed", %{project: project, root: root} do
     index(project, root)
 
-    assert {:ok, %Index{schema: :current, complete?: true, changed: [], build: :unknown}} =
-             Index.inspect(project)
+    assert {:ok, %ProjectIndex{schema: :current, complete?: true, changed: [], build: :unknown}} =
+             ProjectIndex.inspect(project)
   end
 
   test "lists the sources that changed, appeared or disappeared", %{
@@ -133,17 +133,17 @@ defmodule Expert.CLI.Refs.IndexTest do
     write(root, "mix.exs", File.read!(Path.join(root, "lib/a.ex")))
     write(root, "lib/page.heex", "changed templates are read anew\n")
 
-    assert {:ok, index} = Index.inspect(project)
+    assert {:ok, index} = ProjectIndex.inspect(project)
     assert relative(index.changed, root) == ["lib/a.ex", "lib/b.ex", "mix.exs"]
 
     File.rm!(Path.join(root, "lib/a.ex"))
-    assert {:ok, index} = Index.inspect(project)
+    assert {:ok, index} = ProjectIndex.inspect(project)
     assert "lib/a.ex" in relative(index.changed, root)
   end
 
   test "doesn't trust an index made without the engine", %{project: project, root: root} do
     index(project, root, integrations: nil)
-    assert {:ok, %Index{complete?: false}} = Index.inspect(project)
+    assert {:ok, %ProjectIndex{complete?: false}} = ProjectIndex.inspect(project)
   end
 
   test "remembers that the build failed, until the sources or dependencies change", %{
@@ -151,21 +151,21 @@ defmodule Expert.CLI.Refs.IndexTest do
     root: root
   } do
     index(project, root, integrations: nil)
-    :ok = Index.record_build(project, :failed, [])
+    :ok = ProjectIndex.record_build(project, :failed, [])
 
-    assert {:ok, %Index{complete?: true, build: :failed}} = Index.inspect(project)
+    assert {:ok, %ProjectIndex{complete?: true, build: :failed}} = ProjectIndex.inspect(project)
 
     write(root, "mix.lock", "%{}\n")
-    assert {:ok, %Index{complete?: false}} = Index.inspect(project)
+    assert {:ok, %ProjectIndex{complete?: false}} = ProjectIndex.inspect(project)
   end
 
   test "distrusts a good index once the dependencies change", %{project: project, root: root} do
     index(project, root)
-    :ok = Index.record_build(project, :ok, [])
-    assert {:ok, %Index{complete?: true, build: :ok}} = Index.inspect(project)
+    :ok = ProjectIndex.record_build(project, :ok, [])
+    assert {:ok, %ProjectIndex{complete?: true, build: :ok}} = ProjectIndex.inspect(project)
 
     write(root, "mix.lock", "%{}\n")
-    assert {:ok, %Index{complete?: false}} = Index.inspect(project)
+    assert {:ok, %ProjectIndex{complete?: false}} = ProjectIndex.inspect(project)
   end
 
   test "doesn't keep refreshing for a file that doesn't parse", %{project: project, root: root} do
@@ -173,13 +173,14 @@ defmodule Expert.CLI.Refs.IndexTest do
     broken = write(root, "lib/broken.ex", "defmodule Broken do\n  def a, do: (\nend\n")
     edited = write(root, "lib/a.ex", "defmodule IndexTest.A do\nend\n")
 
-    :ok = Index.record_build(project, :failed, [broken, edited])
+    :ok = ProjectIndex.record_build(project, :failed, [broken, edited])
 
     # only what can't be indexed is set aside
-    assert {:ok, %Index{changed: [^edited], unindexed: [^broken]}} = Index.inspect(project)
+    assert {:ok, %ProjectIndex{changed: [^edited], unindexed: [^broken]}} =
+             ProjectIndex.inspect(project)
 
     File.rm!(broken)
-    assert {:ok, %Index{changed: changed, unindexed: []}} = Index.inspect(project)
+    assert {:ok, %ProjectIndex{changed: changed, unindexed: []}} = ProjectIndex.inspect(project)
     assert changed == [edited, broken]
   end
 
@@ -211,7 +212,7 @@ defmodule Expert.CLI.Refs.IndexTest do
       :ok = Exqlite.Sqlite3.close(db)
       before = File.read!(database)
 
-      assert {:ok, %Index{schema: :newer}} = Index.inspect(project)
+      assert {:ok, %ProjectIndex{schema: :newer}} = ProjectIndex.inspect(project)
 
       backend =
         start_supervised!({Sqlite, [project, runtime_versions: @versions, read_only: true]})

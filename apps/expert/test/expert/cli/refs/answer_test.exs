@@ -1,8 +1,8 @@
 defmodule Expert.CLI.Refs.AnswerTest do
   use ExUnit.Case, async: false
 
+  alias Expert.CLI.FunctionName
   alias Expert.CLI.Refs.Answer
-  alias Expert.CLI.Refs.Query
   alias Expert.Search
   alias Expert.Search.Indexer.Source
   alias Expert.Search.Store.Backends.Sqlite
@@ -76,7 +76,7 @@ defmodule Expert.CLI.Refs.AnswerTest do
   end
 
   defp build(context, input, opts \\ []) do
-    {:ok, query} = Query.parse(input)
+    {:ok, query} = FunctionName.parse(input)
     files = Map.values(context.paths)
 
     {answer, out_of_sync} =

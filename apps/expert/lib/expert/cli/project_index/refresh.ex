@@ -1,4 +1,4 @@
-defmodule Expert.CLI.Refs.Refresh do
+defmodule Expert.CLI.ProjectIndex.Refresh do
   @moduledoc """
   Brings a project's index up to date without a client, the way the server does: starts
   the project's engine, compiles, and indexes what changed.

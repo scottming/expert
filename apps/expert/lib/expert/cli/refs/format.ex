@@ -5,20 +5,15 @@ defmodule Expert.CLI.Refs.Format do
   `index` says how far the index the answer comes from can be trusted.
   """
 
+  alias Expert.CLI.FunctionName
+  alias Expert.CLI.ProjectIndex
+  alias Expert.CLI.ProjectIndex.Session
   alias Expert.CLI.Refs.Answer
-  alias Expert.CLI.Refs.Query
 
   @schema_version 1
-  @listed_changes 5
-  @json_changes 20
   @line_limit 200
 
-  @type index :: %{
-          state: :fresh | :refreshed | :stale | :unknown,
-          build: :ok | :failed | :unknown,
-          changed: [Path.t()],
-          notes: [String.t()]
-        }
+  @type index :: Session.info()
 
   @spec text(Answer.t(), Path.t(), index()) :: String.t()
   def text(%Answer{} = answer, root, index) do
@@ -52,36 +47,13 @@ defmodule Expert.CLI.Refs.Format do
       possible: sites(answer.possible, root),
       other_arities: answer.other_arities,
       suggestions: answer.suggestions,
-      index: %{
-        state: index.state,
-        build: index.build,
-        changed_files: length(index.changed),
-        changed: index.changed |> Enum.take(@json_changes) |> Enum.map(&relative_path(&1, root)),
-        notes: index.notes ++ caveats(answer)
-      }
+      index: Session.json(root, index, caveats(answer))
     })
   end
 
   @doc "What keeps the answer from being complete, one line each."
-  def notes(%Answer{} = answer, root, index) do
-    changed =
-      case index.changed do
-        [] ->
-          []
-
-        changed ->
-          {listed, rest} = Enum.split(changed, @listed_changes)
-          more = if rest == [], do: "", else: " and #{length(rest)} more"
-
-          [
-            "note: #{count(length(changed), "file")} changed since the index was built and " <>
-              "#{if length(changed) == 1, do: "is", else: "are"} not covered: " <>
-              Enum.map_join(listed, ", ", &relative_path(&1, root)) <> more
-          ]
-      end
-
-    Enum.map(index.notes ++ caveats(answer), &("note: " <> &1)) ++ changed
-  end
+  def notes(%Answer{} = answer, root, index),
+    do: Session.note_lines(root, index, caveats(answer))
 
   defp caveats(%Answer{unrecorded: nil}), do: []
 
@@ -114,7 +86,7 @@ defmodule Expert.CLI.Refs.Format do
       end
 
     header =
-      "#{Query.name(query)}#{scope}: #{counted}" <>
+      "#{FunctionName.name(query)}#{scope}: #{counted}" <>
         if(dependencies == 0, do: "", else: ", #{dependencies} in dependencies")
 
     [header] ++
@@ -126,7 +98,7 @@ defmodule Expert.CLI.Refs.Format do
   end
 
   defp not_found(%Answer{} = answer) do
-    ["#{Query.name(answer.query)}: not found in the project or its dependencies"] ++
+    ["#{FunctionName.name(answer.query)}: not found in the project or its dependencies"] ++
       suggestions(answer)
   end
 
@@ -202,13 +174,13 @@ defmodule Expert.CLI.Refs.Format do
        |> Enum.chunk_by(& &1.path)
        |> Enum.flat_map(fn [%{path: path} | _] = sites ->
          relative = relative_path(path, root)
-         marker = if test?(relative), do: " (test)", else: ""
+         marker = if ProjectIndex.test?(relative), do: " (test)", else: ""
 
          [relative <> marker | Enum.map(sites, line)]
        end))
   end
 
-  defp reference_line(reference, %Query{} = query) do
+  defp reference_line(reference, %FunctionName{} = query) do
     parts = [
       Integer.to_string(reference.line),
       if(is_nil(query.arity), do: "/#{reference.arity}"),
@@ -242,15 +214,13 @@ defmodule Expert.CLI.Refs.Format do
   defp sites(sites, root) do
     for site <- project_first(sites, root) do
       site = relative(site, root)
-      Map.merge(site, %{test: test?(site.path), dependency: dependency?(site.path)})
+      Map.merge(site, %{test: ProjectIndex.test?(site.path), dependency: dependency?(site.path)})
     end
   end
 
   defp relative(%{path: path} = site, root), do: %{site | path: relative_path(path, root)}
 
   defp relative_path(path, root), do: Path.relative_to(path, root)
-
-  defp test?(relative_path), do: relative_path =~ ~r{(\A|/)test/}
 
   defp dependency?(relative_path), do: String.starts_with?(relative_path, "deps/")
 

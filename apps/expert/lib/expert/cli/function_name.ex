@@ -1,6 +1,6 @@
-defmodule Expert.CLI.Refs.Query do
+defmodule Expert.CLI.FunctionName do
   @moduledoc """
-  The function that `expert refs` is asked about, such as `MyApp.Users.get/1`.
+  A function as a command names it, such as `MyApp.Users.get/1`.
   """
 
   alias Forge.Formats

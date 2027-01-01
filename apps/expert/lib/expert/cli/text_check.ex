@@ -1,4 +1,4 @@
-defmodule Expert.CLI.Refs.TextCheck do
+defmodule Expert.CLI.TextCheck do
   @moduledoc """
   Finds the places where the text of a file may call a function.
 
@@ -10,7 +10,8 @@ defmodule Expert.CLI.Refs.TextCheck do
   are also searched for unqualified calls.
   """
 
-  alias Expert.CLI.Refs.Query
+  alias Expert.CLI.FunctionName
+  alias Forge.Document.Range
 
   @type match :: %{
           path: Path.t(),
@@ -24,13 +25,32 @@ defmodule Expert.CLI.Refs.TextCheck do
   @template_extensions [".eex", ".heex", ".leex"]
   @component_extensions [".ex", ".exs" | @template_extensions]
 
-  @spec matches(Path.t(), String.t(), Query.t()) :: [match()]
-  def matches(path, content, %Query{} = query),
+  @doc """
+  Whether the text of a file, as a tuple of its lines, has the call that the index has
+  at `range`.
+
+  An index made from another text, such as an editor's unsaved one, has calls where
+  the file has none.
+  """
+  @spec written?(String.t(), tuple() | nil, Range.t()) :: boolean()
+  # the text has `~p` and `use` for these
+  def written?("sigil_" <> _, _lines, _range), do: true
+  def written?("__" <> _, _lines, _range), do: true
+  def written?(_function, nil, _range), do: false
+
+  def written?(function, lines, %Range{} = range) do
+    Enum.any?(range.start.line..range.end.line, fn number ->
+      number <= tuple_size(lines) and String.contains?(elem(lines, number - 1), function)
+    end)
+  end
+
+  @spec matches(Path.t(), String.t(), FunctionName.t()) :: [match()]
+  def matches(path, content, %FunctionName{} = query),
     do: path |> find(content, query) |> classify(content)
 
   @doc "Finds the matches of a file, without telling comments and docs from code."
-  @spec find(Path.t(), String.t(), Query.t()) :: [match()]
-  def find(path, content, %Query{} = query) do
+  @spec find(Path.t(), String.t(), FunctionName.t()) :: [match()]
+  def find(path, content, %FunctionName{} = query) do
     # most files don't mention the function at all
     if identifier?(query.function) and String.contains?(content, mention(query)) do
       for {line, column, text, form} <- scan(content, patterns(path, query), query),
@@ -52,13 +72,13 @@ defmodule Expert.CLI.Refs.TextCheck do
   end
 
   # `use Module` is how `__using__` is called
-  defp mention(%Query{function: "__using__"}), do: "use"
-  defp mention(%Query{function: function}), do: function
+  defp mention(%FunctionName{function: "__using__"}), do: "use"
+  defp mention(%FunctionName{function: function}), do: function
 
   defp identifier?(function), do: function =~ ~r/\A[\p{Ll}_][\p{L}\p{N}_]*[?!]?\z/u
 
   # Each pattern captures what has to be checked: the qualifier or the written arity
-  defp patterns(path, %Query{} = query) do
+  defp patterns(path, %FunctionName{} = query) do
     extension = Path.extname(path)
     function = Regex.escape(query.function)
 
@@ -68,17 +88,18 @@ defmodule Expert.CLI.Refs.TextCheck do
         else: []
 
     unqualified =
-      if extension in @template_extensions and not match?(%Query{module_name: ":" <> _}, query),
-        do: [
-          {:unqualified, Regex.compile!("(?<![\\w.:@<\\-])()#{function}(?=\\()", "u")},
-          {:unqualified, Regex.compile!("&()#{function}(?=/\\d)", "u")}
-        ],
-        else: []
+      if extension in @template_extensions and
+           not match?(%FunctionName{module_name: ":" <> _}, query),
+         do: [
+           {:unqualified, Regex.compile!("(?<![\\w.:@<\\-])()#{function}(?=\\()", "u")},
+           {:unqualified, Regex.compile!("&()#{function}(?=/\\d)", "u")}
+         ],
+         else: []
 
     [{nil, qualified(query)}] ++ components ++ unqualified ++ uses(query)
   end
 
-  defp uses(%Query{function: "__using__", arity: arity, module_name: name})
+  defp uses(%FunctionName{function: "__using__", arity: arity, module_name: name})
        when arity in [nil, 1] do
     last = name |> String.split(".") |> List.last()
 
@@ -93,7 +114,7 @@ defmodule Expert.CLI.Refs.TextCheck do
 
   defp uses(_query), do: []
 
-  defp qualified(%Query{module_name: ":" <> _} = query) do
+  defp qualified(%FunctionName{module_name: ":" <> _} = query) do
     Regex.compile!(
       "(?<![\\w:])()#{Regex.escape(query.module_name)}\\.#{Regex.escape(query.function)}" <>
         "(?![\\w?!])",
@@ -101,7 +122,7 @@ defmodule Expert.CLI.Refs.TextCheck do
     )
   end
 
-  defp qualified(%Query{} = query) do
+  defp qualified(%FunctionName{} = query) do
     last = query.module_name |> String.split(".") |> List.last()
 
     Regex.compile!(
@@ -111,7 +132,7 @@ defmodule Expert.CLI.Refs.TextCheck do
     )
   end
 
-  defp scan(content, patterns, %Query{} = query) do
+  defp scan(content, patterns, %FunctionName{} = query) do
     content
     |> String.split("\n")
     |> Enum.with_index(1)
@@ -130,19 +151,19 @@ defmodule Expert.CLI.Refs.TextCheck do
 
   defp part(line, {start, length}), do: binary_part(line, start, length)
 
-  defp names_module?(%Query{module_name: ":" <> _}, _qualifier), do: true
+  defp names_module?(%FunctionName{module_name: ":" <> _}, _qualifier), do: true
 
   # what is written has to be the end of the module's name
-  defp names_module?(%Query{} = query, qualifier) do
+  defp names_module?(%FunctionName{} = query, qualifier) do
     last = query.module_name |> String.split(".") |> List.last()
     written = String.replace_prefix(qualifier <> last, "Elixir.", "")
 
     written == query.module_name or String.ends_with?(query.module_name, "." <> written)
   end
 
-  defp arity_allowed?(%Query{arity: nil}, _rest), do: true
+  defp arity_allowed?(%FunctionName{arity: nil}, _rest), do: true
 
-  defp arity_allowed?(%Query{arity: arity}, rest) do
+  defp arity_allowed?(%FunctionName{arity: arity}, rest) do
     case Regex.run(~r/\A\/(\d+)/, rest) do
       [_, written] -> String.to_integer(written) == arity
       nil -> true

@@ -44,7 +44,7 @@ defmodule Engine.CLIRefsTest do
     # tests keep one database per project instance, and each run makes its own
     patch(Forge.Project, :entropy, 4711)
 
-    {:ok, root: Expert.CLI.Refs.Index.realpath(tmp_dir)}
+    {:ok, root: Expert.CLI.ProjectIndex.realpath(tmp_dir)}
   end
 
   defp run(root, args) do

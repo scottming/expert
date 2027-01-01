@@ -1,11 +1,11 @@
-defmodule Expert.CLI.Refs.TextCheckTest do
+defmodule Expert.CLI.TextCheckTest do
   use ExUnit.Case, async: true
 
-  alias Expert.CLI.Refs.Query
-  alias Expert.CLI.Refs.TextCheck
+  alias Expert.CLI.FunctionName
+  alias Expert.CLI.TextCheck
 
   defp matches(source, input \\ "MyApp.Accounts.Users.get", path \\ "/p/lib/a.ex") do
-    {:ok, query} = Query.parse(input)
+    {:ok, query} = FunctionName.parse(input)
     for match <- TextCheck.matches(path, source, query), do: {match.line, match.column}
   end
 
@@ -57,7 +57,7 @@ defmodule Expert.CLI.Refs.TextCheckTest do
     end
     '''
 
-    {:ok, query} = Query.parse("MyApp.Users.get")
+    {:ok, query} = FunctionName.parse("MyApp.Users.get")
 
     assert for(
              match <- TextCheck.matches("/p/lib/a.ex", source, query),
@@ -67,7 +67,7 @@ defmodule Expert.CLI.Refs.TextCheckTest do
   end
 
   test "claims no context in templates or in code that doesn't parse" do
-    {:ok, query} = Query.parse("MyApp.Users.get")
+    {:ok, query} = FunctionName.parse("MyApp.Users.get")
 
     assert [%{context: nil}] = TextCheck.matches("/p/a.heex", "<%# Users.get %>", query)
     assert [%{context: nil}] = TextCheck.matches("/p/a.ex", "# Users.get\ndefmodule (", query)
@@ -84,12 +84,12 @@ defmodule Expert.CLI.Refs.TextCheckTest do
     assert matches(source, "MyApp.Buttons.button/1") == [{2, 1}]
     assert matches(source, "MyApp.Buttons.button/2") == []
 
-    {:ok, query} = Query.parse("MyApp.Buttons.button")
+    {:ok, query} = FunctionName.parse("MyApp.Buttons.button")
     assert [%{context: :component}] = TextCheck.matches("/p/a.heex", "<.button />", query)
   end
 
   test "finds unqualified calls in template files only, which nothing else reads" do
-    {:ok, query} = Query.parse("MyApp.Helpers.icon/2")
+    {:ok, query} = FunctionName.parse("MyApp.Helpers.icon/2")
     source = "<%= icon(:a, 1) %>\n<%= Enum.map(@x, &icon/2) %>\n<%= @icon(1) %> micon(2) &icon/3"
 
     assert for(
