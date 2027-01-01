@@ -27,3 +27,33 @@ module held in a variable or module attribute, and calls that macros generate.
 Calls of Erlang modules are only found in the text of the project's files.
 
 See `expert refs --help` for the options and exit status.
+
+## `expert module`
+
+Summarizes one module, for reviewing its design without reading all of it and
+asking about each function:
+
+```sh
+expert module MyApp.Users          # text
+expert module MyApp.Users --json   # one JSON object
+```
+
+It finds the project, treats the index and takes options as `expert refs` does. It
+lists:
+
+- each public function, its lines, who calls it, and the side effects it reaches;
+- the project modules the module depends on;
+- groups of public functions that are tied by calls inside the module;
+- the files and functions that git says change together.
+
+Effects are recognised from calls of Ecto repos, mailers and a table of standard
+library and dependency modules, followed through the project's functions. The
+analysis is static: "none seen" does not mean there is none, and a function that
+only builds an `Ecto.Multi` with a `Multi.run` callback counts as reaching what
+the callback does.
+
+Commits that change more than 50 files are left out of co-change, and commits that
+change more than 10 of the module's functions out of function co-change. The
+history of a function is followed by its name.
+
+See `expert module --help` for the options and exit status.

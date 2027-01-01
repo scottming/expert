@@ -32,6 +32,11 @@ defmodule Expert.Application do
         |> Expert.CLI.Refs.run()
         |> System.halt()
 
+      ["module" | module_args] ->
+        module_args
+        |> Expert.CLI.ModuleProfile.run()
+        |> System.halt()
+
       [subcommand | _] ->
         if not String.starts_with?(subcommand, "-") do
           IO.puts(:stderr, """
@@ -63,6 +68,7 @@ defmodule Expert.Application do
     expert [flags]
     expert engine <subcommand> [options]
     expert refs <Mod.fun[/arity]> [options]
+    expert module <Module> [options]
 
     #{IO.ANSI.bright()}FLAGS#{IO.ANSI.reset()}
 
@@ -75,6 +81,7 @@ defmodule Expert.Application do
 
       engine              Manage engine builds (use 'expert engine --help' for details)
       refs                List where a function is referenced (use 'expert refs --help' for details)
+      module              Summarize a module's callers, effects and co-change (use 'expert module --help')
     """
 
     cond do
